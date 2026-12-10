@@ -32,3 +32,17 @@ Branch timing: FINAL: PASS=64 FAIL=0 TOTAL=64
 ## Accuracy scope
 
 These results validate the stated scenarios, not the complete original NESdev PPU/APU-dependent ROM suites. Original `cpu_interrupts.nes` (Mapper 1) was **not** executed. IRQ/NMI are handled at instruction boundaries, without full cycle-by-cycle behavior or the precise CLI/SEI interrupt latency. The dummy bus test covers selected operations only. More hardware and integration testing is required.
+
+## Fast V7 — December 10, 2026
+
+Hardware benchmark (ESP32-S3 at 240 MHz, core 1): 8.772 MHz emulated CPU throughput without VGA; 7.526 MHz with external VGA; 59.09 FPS in the synthetic integration frame test. See the README for scope and comparison.
+
+Host regression tests (GCC C++11, Arduino and IRAM attribute stubs, using the uploaded Fast V7 source):
+
+| Test | Classic clock() | Fast runCycles(1) |
+| --- | --- | --- |
+| nestest | PASS 5000/5000 | PASS 5000/5000 |
+| instr_test-v5 | PASS 16/16 | PASS 16/16 |
+| IRQ/NMI | PASS 16/16 | PASS 16/16 |
+
+The batch differential test also passed 256 opcode scenarios and 8192 batch comparisons against classic clock(), checking registers, cycle counts, halt state, instruction state and final memory. The Fast V7 regression tests above were run on the host, not on ESP32-S3; hardware regression retesting is still recommended. The earlier hardware results at the top refer to the October version.

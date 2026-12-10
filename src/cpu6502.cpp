@@ -1,14 +1,21 @@
 #include "cpu6502.h"
 #include "bus.h"
+#include "esp_attr.h"
 
-uint8_t CPU6502::read(uint16_t address) {
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+
+__attribute__((always_inline))
+inline uint8_t CPU6502::read(uint16_t address){
     return _bus->cpuRead(address);
 }
-void CPU6502::write(uint16_t address, uint8_t value) {
+
+__attribute__((always_inline))
+inline void CPU6502::write(uint16_t address, uint8_t value){
     _bus->cpuWrite(address, value);
 }
 
-void CPU6502::setZN(uint8_t value) {
+void IRAM_ATTR CPU6502::setZN(uint8_t value){
     _reg.SR.Z = (value == 0);
     _reg.SR.N = (value & 0x80) != 0;
 }
@@ -51,6 +58,7 @@ void CPU6502::enterInterrupt(uint16_t vector) {
 
 void CPU6502::clock() {
     if (_halted || !_bus) return;
+
     if (_cycles == 0) {
         if (_nmiPending) {
             _nmiPending = false;
@@ -68,6 +76,7 @@ void CPU6502::clock() {
             _reg.SR.U = 1;
         }
     }
+
     --_cycles;
     ++_totalCycles;
 }
@@ -76,12 +85,12 @@ void CPU6502::clock() {
 // Addressing Modes - all 12 modes of the 6502
 // ============================================================
 
-uint8_t CPU6502::IMP() {
+uint8_t IRAM_ATTR CPU6502::IMP(){
     _fetched = _reg.A;
     return 0;
 }
 
-uint8_t CPU6502::IMM() {
+uint8_t IRAM_ATTR CPU6502::IMM(){
     _addr_abs = _reg.PC++;
     return 0;
 }
@@ -91,24 +100,24 @@ uint8_t CPU6502::ZPG() {
     return 0;
 }
 
-uint8_t CPU6502::ZPX() {
+uint8_t IRAM_ATTR CPU6502::ZPX(){
     _addr_abs = uint8_t(read(_reg.PC++) + _reg.X);
     return 0;
 }
 
-uint8_t CPU6502::ZPY() {
+uint8_t IRAM_ATTR CPU6502::ZPY(){
     _addr_abs = uint8_t(read(_reg.PC++) + _reg.Y);
     return 0;
 }
 
-uint8_t CPU6502::ABS() {
+uint8_t IRAM_ATTR CPU6502::ABS(){
     uint16_t lo = read(_reg.PC++);
     uint16_t hi = read(_reg.PC++);
     _addr_abs = (hi << 8) | lo;
     return 0;
 }
 
-uint8_t CPU6502::ABX() {
+uint8_t IRAM_ATTR CPU6502::ABX(){
     uint16_t lo = read(_reg.PC++);
     uint16_t hi = read(_reg.PC++);
     uint16_t base = (hi << 8) | lo;
@@ -120,7 +129,7 @@ uint8_t CPU6502::ABX() {
     return _dummyReadPending;
 }
 
-uint8_t CPU6502::ABY() {
+uint8_t IRAM_ATTR CPU6502::ABY(){
     uint16_t lo = read(_reg.PC++);
     uint16_t hi = read(_reg.PC++);
     uint16_t base = (hi << 8) | lo;
@@ -132,13 +141,13 @@ uint8_t CPU6502::ABY() {
     return _dummyReadPending;
 }
 
-uint8_t CPU6502::REL() {
+uint8_t IRAM_ATTR CPU6502::REL(){
     _addr_rel = read(_reg.PC++);
     if (_addr_rel & 0x80) _addr_rel |= 0xFF00;
     return 0;
 }
 
-uint8_t CPU6502::IND() {
+uint8_t IRAM_ATTR CPU6502::IND(){
     uint16_t lo = read(_reg.PC++);
     uint16_t hi = read(_reg.PC++);
     uint16_t pointer = (hi << 8) | lo;
@@ -149,7 +158,7 @@ uint8_t CPU6502::IND() {
     return 0;
 }
 
-uint8_t CPU6502::IDX() {
+uint8_t IRAM_ATTR CPU6502::IDX(){
     uint8_t pointer = uint8_t(read(_reg.PC++) + _reg.X);
     uint16_t lo = read(pointer);
     uint16_t hi = read(uint8_t(pointer + 1));
@@ -157,7 +166,7 @@ uint8_t CPU6502::IDX() {
     return 0;
 }
 
-uint8_t CPU6502::IDY() {
+uint8_t IRAM_ATTR CPU6502::IDY(){
     uint8_t pointer = read(_reg.PC++);
     uint16_t lo = read(pointer);
     uint16_t hi = read(uint8_t(pointer + 1));
@@ -170,7 +179,7 @@ uint8_t CPU6502::IDY() {
     return _dummyReadPending;
 }
 
-uint8_t CPU6502::fetch() {
+uint8_t IRAM_ATTR CPU6502::fetch(){
     if (_dummyReadPending) {
         read(_dummyReadAddress);
         _dummyReadPending = false;
@@ -1049,3 +1058,60 @@ uint8_t CPU6502::Instr_SEC() {
     _reg.SR.C = 1;
     return 0;
 }
+
+//*----------------------------------------------------------------------------------------
+#include "cpu6502_fast_dispatch.inc"
+
+__attribute__((optimize("O3")))
+uint32_t CPU6502::runCycles(uint32_t budget)
+{
+    if (!budget || _halted || !_bus)
+        return 0;
+
+    const uint32_t requested = budget;
+
+    while (budget && !_halted) {
+
+        if (!_cycles) {
+
+            if (_nmiPending) {
+
+                _nmiPending = false;
+                enterInterrupt(0xFFFA);
+
+            } else if (_irqLine && !_reg.SR.I) {
+
+                enterInterrupt(0xFFFE);
+
+            } else {
+
+                _opcode = read(_reg.PC++);
+
+                fastInstructions[_opcode](*this);
+            }
+        }
+
+        if (_halted) {
+            --_cycles;
+            --budget;
+            break;
+        }
+
+        if (budget < _cycles) {
+            _cycles -= budget;
+            budget = 0;
+            break;
+        }
+
+        budget -= _cycles;
+        _cycles = 0;
+    }
+
+    const uint32_t executed = requested - budget;
+
+    _totalCycles += executed;
+
+    return executed;
+}
+
+#pragma GCC pop_options

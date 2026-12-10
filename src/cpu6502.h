@@ -1,4 +1,5 @@
 #pragma once
+
 #include <stdint.h>
 
 class Bus;
@@ -26,6 +27,8 @@ struct Registers {
 
 class CPU6502 {
     public:
+        uint32_t runCycles(uint32_t budget);
+
         void connectBus(Bus* bus) { _bus = bus; }
         void reset();
         void clock();
@@ -97,4 +100,15 @@ class CPU6502 {
             uint8_t cycles;
         };
         static const Instruction instructions[256];
+
+        template<
+            uint8_t (CPU6502::*Address)(),
+            uint8_t (CPU6502::*Operation)(),
+            uint8_t BaseCycles
+        >
+        static void fastExecute(CPU6502& cpu);
+
+        using FastHandler = void (*)(CPU6502&);
+
+        static const FastHandler fastInstructions[256];        
 };
